@@ -535,9 +535,9 @@ static void msnic_packet_keys(struct sk_buff *skb, struct net_device *rep,
 	}
 }
 
-bool msnic_tc_execute(struct sk_buff *skb, struct msnic_net *source, struct net_device *rep)
+bool msnic_tc_execute(struct sk_buff *skb, struct msnic_pf *pf, int vf,
+		      struct net_device *rep, atomic64_t *src_dropped)
 {
-	struct msnic_pf *pf = source->pf;
 	struct msnic_keys keys = {};
 	struct msnic_flow *flow;
 	bool ip_ok = false, l4_ok = false;
@@ -551,7 +551,7 @@ bool msnic_tc_execute(struct sk_buff *skb, struct msnic_net *source, struct net_
 		bool match = true, dropped;
 		unsigned int i;
 
-		if (flow->ingress_vf != source->vf || (flow->needs_ip && !ip_ok) ||
+		if (flow->ingress_vf != vf || (flow->needs_ip && !ip_ok) ||
 		    ((flow->needs_ports || flow->needs_tcp || flow->needs_icmp) && !l4_ok))
 			continue;
 		for (i = 0; i < sizeof(keys); i++)
@@ -572,19 +572,19 @@ bool msnic_tc_execute(struct sk_buff *skb, struct msnic_net *source, struct net_
 		atomic64_inc(&pf->offload_hits);
 		if (dropped) {
 			atomic64_inc(&pf->drop_packets);
-			atomic64_inc(&source->tx_dropped);
+			atomic64_inc(src_dropped);
 			dev_kfree_skb_any(skb);
 		} else {
 			atomic64_inc(&pf->redirect_packets);
 			if (flow->output_vf < 0) {
 				atomic64_inc(&pf->uplink_sink_packets);
 				dev_consume_skb_any(skb);
-			} else if (READ_ONCE(pf->ports[flow->output_vf].link_state) == IFLA_VF_LINK_STATE_DISABLE) {
-				dropped = true;
-				atomic64_inc(&source->tx_dropped);
-				dev_kfree_skb_any(skb);
 			} else {
-				dropped = !msnic_deliver_endpoint(skb, rcu_dereference(pf->ports[flow->output_vf].endpoint), source);
+				/* The active vDPA ring, when selected, is the only
+				 * data endpoint; it never falls back to the netdev.
+				 */
+				dropped = !msnic_vf_deliver(skb, pf, flow->output_vf,
+							    src_dropped);
 			}
 			if (dropped) {
 				atomic64_inc(&pf->drop_packets);

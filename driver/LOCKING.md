@@ -44,3 +44,34 @@ Representor rule publication requires both PF and representor HW_TC enabled.
 Turning the PF gate off with any active switch rule fails with EBUSY. The PF has
 no external RX engine, so its own ingress flow block is explicitly rejected;
 only representor ingress can acknowledge and execute TC offloads.
+
+## K06 vDPA endpoint (vdpa.c)
+
+The opt-in vDPA endpoint is owned by the VF PCI driver. VF probe registers the
+per-VF management device on the real PCI function and auto-creates one child;
+VF remove unregisters both. Probe failures roll back the netdev registration,
+so a requested-but-unavailable endpoint fails the probe as a unit.
+
+The vDPA core serializes netlink dev_add/dev_del under its own vdpa_dev_lock
+(the _vdpa_register/_vdpa_unregister variants). VF probe and remove run outside
+that lock and use the lock-taking vdpa_register_device/vdpa_unregister_device
+variants. The management ops never acquire the PF device lock, devlink,
+config_lock or RTNL: RTNL is held by VF probe before the core lock is taken,
+so the reverse order would deadlock.
+
+port->vdpa_dev is published with rcu_assign_pointer under port->vdpa_lock and
+retired with rcu_replace_pointer under the same lock. Packet paths read it
+under RCU; teardown runs synchronize_rcu before quiescing the ring worker, so
+an in-flight msnic_vdpa_rx() completes its queueing before the purge. The
+per-device mutex guards virtqueue and status state; the worker is the only
+vringh consumer. Ring TX enters msnic_vf_ingress (the shared netdev policy)
+under RCU from process context; switch traffic reaches the ring through the
+bounded rx_queue, so msnic_vdpa_rx() never sleeps in packet context.
+
+A vDPA port is the single active data endpoint: while vdpa_dev is published,
+representor and TC redirects queue to the ring and never fall back to the
+direct VF netdev. The netdev stays alive as the management surface and the
+source of truth for admin MAC and MTU, which the virtio config readback
+serves live. vhost_vdpa removal waits for an open char device, so consumers
+must stop and close /dev/vhost-vdpa-* before the VF unbinds or the module is
+removed; teardown never frees state on a timeout and relies on that contract.

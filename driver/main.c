@@ -4,10 +4,13 @@
 #include "mock_smartnic.h"
 
 char *target_pf;
+char *vdpa_vfs;
 struct dentry *msnic_debug_root;
 static bool allow_igb_emulation;
 module_param(target_pf, charp, 0444);
 MODULE_PARM_DESC(target_pf, "Mandatory full lower-case PCI BDF of the dedicated emulated igb PF");
+module_param(vdpa_vfs, charp, 0444);
+MODULE_PARM_DESC(vdpa_vfs, "Optional comma-separated mock VF indices that get a PCI-backed vhost-vDPA endpoint");
 module_param(allow_igb_emulation, bool, 0444);
 MODULE_PARM_DESC(allow_igb_emulation, "Explicit lab opt-in; hypervisor attestation is also required");
 
@@ -25,6 +28,9 @@ static int __init msnic_init(void)
 		 domain, bus, slot, function);
 	if (strcmp(target_pf, canonical))
 		return -EINVAL;
+	err = msnic_vdpa_init();
+	if (err)
+		return err;
 	msnic_debug_root = debugfs_create_dir("mock_smartnic", NULL);
 	if (IS_ERR(msnic_debug_root))
 		return PTR_ERR(msnic_debug_root);

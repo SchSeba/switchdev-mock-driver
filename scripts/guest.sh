@@ -114,7 +114,9 @@ case "$ACTION" in
     # Register the exact-PF mock VF driver before native igbvf. Remove during restore.
     printf '# mock-smartnic-lab owned\nsoftdep igbvf pre: mock_smartnic\n' > "$block"
     modprobe sch_ingress; modprobe cls_flower; modprobe act_mirred
-    insmod "$MODULE_FILE" target_pf="$PF_BDF" allow_igb_emulation=1
+    # The vDPA endpoint adds explicit module dependencies.
+    modprobe vdpa; modprobe vhost_iotlb; modprobe vringh; modprobe vhost_vdpa
+    insmod "$MODULE_FILE" target_pf="$PF_BDF" allow_igb_emulation=1${vdpa_vfs:+vdpa_vfs=$vdpa_vfs}
     printf '%s\n' "$PF_DRIVER" > "$P/driver_override"
     printf '%s\n' "$PF_BDF" > "$P/driver/unbind"
     if ! printf '%s\n' "$PF_BDF" > "/sys/bus/pci/drivers/$PF_DRIVER/bind"; then
